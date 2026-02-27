@@ -1,0 +1,46 @@
+# General
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Trae IDE
+.trae/
+
+# Python / Backend
+backend/__pycache__/
+backend/*.py[cod]
+backend/*$py.class
+backend/venv/
+backend/.venv/
+backend/env/
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/*.db
+backend/*.sqlite3
+backend/*.log
+backend/uploads/
+backend/backend_error.log
+backend/server.log
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/npm-debug.log*
+frontend/yarn-debug.log*
+frontend/yarn-error.log*
+frontend/pnpm-debug.log*
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+frontend/.DS_Store
+
+# Vercel
+.vercel/
+
+# Documentation
+*.md
+!README.md

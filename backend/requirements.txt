@@ -1,0 +1,17 @@
+fastapi
+uvicorn
+sqlalchemy
+pymysql
+pydantic[email]
+pydantic-settings
+PyJWT>=2.8.0
+passlib[bcrypt]
+python-multipart
+requests
+python-dotenv
+alembic
+openpyxl
+httpx
+wheel>=0.46.2
+cryptography
+python-jose[cryptography]

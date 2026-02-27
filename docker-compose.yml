@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: mxk_db
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+      MYSQL_DATABASE: model_library
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - mxk_network
+
+  backend:
+    image: magggg1/mxk-backend:V3.0
+    build: ./backend
+    container_name: mxk_backend
+    restart: always
+    environment:
+      DATABASE_URL: mysql+pymysql://root:password@db:3306/model_library?charset=utf8mb4
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/uploads:/app/uploads
+    depends_on:
+      - db
+    networks:
+      - mxk_network
+
+  frontend:
+    image: magggg1/mxk-frontend:V3.0
+    build: ./frontend
+    container_name: mxk_frontend
+    restart: always
+    ports:
+      - "9001:80"
+    depends_on:
+      - backend
+    networks:
+      - mxk_network
+
+volumes:
+  db_data:
+
+networks:
+  mxk_network:
+    driver: bridge

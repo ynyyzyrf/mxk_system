@@ -1,0 +1,201 @@
+<template>
+  <el-container class="layout-container">
+    <el-aside v-if="isAdmin && !isViewAsUser" width="220px" class="aside">
+      <div class="logo" @click="$router.push('/')">
+        <el-icon class="logo-icon"><Files /></el-icon>
+        <span>模型庫</span>
+      </div>
+      <el-menu
+        :default-active="activeMenu"
+        class="el-menu-vertical"
+        router
+        active-text-color="#5856d6"
+      >
+        <el-menu-item index="/app/admin/fields">
+          <el-icon><Setting /></el-icon>
+          <span>系統設置</span>
+        </el-menu-item>
+        <el-menu-item index="/app/admin/templates">
+          <el-icon><Document /></el-icon>
+          <span>模板管理</span>
+        </el-menu-item>
+        <el-menu-item index="/app/admin/users">
+          <el-icon><User /></el-icon>
+          <span>用戶管理</span>
+        </el-menu-item>
+        <el-menu-item index="/app/admin/tasks">
+          <el-icon><Calendar /></el-icon>
+          <span>任務分配</span>
+        </el-menu-item>
+      </el-menu>
+      
+      <div class="aside-footer">
+        <el-button type="primary" link @click="toggleViewMode">
+          <el-icon><Switch /></el-icon>
+          <span style="margin-left: 5px">切換到填寫端</span>
+        </el-button>
+      </div>
+    </el-aside>
+    <el-container>
+      <el-header class="header">
+        <div class="header-left">
+          <div v-if="!isAdmin || isViewAsUser" class="logo" @click="$router.push('/')">
+            <el-icon class="logo-icon"><Files /></el-icon>
+            <span>模型庫平台</span>
+          </div>
+          <span v-else class="page-title">{{ getPageTitle }}</span>
+        </div>
+        <div class="header-right">
+          <el-button 
+            v-if="isAdmin && isViewAsUser" 
+            type="primary" 
+            size="small" 
+            @click="toggleViewMode"
+            style="margin-right: 20px"
+          >
+            切換回管理端
+          </el-button>
+          
+          <el-dropdown @command="handleCommand">
+            <span class="user-info">
+              <el-avatar :size="32" icon="UserFilled" />
+              <span class="nickname">{{ user?.nickname || user?.username }}</span>
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="logout">退出登錄</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
+      </el-header>
+      <el-main class="main">
+        <router-view />
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Setting, Document, User, Calendar, List, ArrowDown, Files, Edit, Switch } from '@element-plus/icons-vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const user = JSON.parse(localStorage.getItem('user') || '{}')
+const isAdmin = computed(() => user.role === 1)
+const isViewAsUser = ref(false)
+const activeMenu = computed(() => route.path)
+
+const toggleViewMode = () => {
+  isViewAsUser.value = !isViewAsUser.value
+  if (isViewAsUser.value) {
+    router.push('/app/tasks')
+  } else {
+    router.push('/app/admin/tasks')
+  }
+}
+
+const getPageTitle = computed(() => {
+  const map: any = {
+    '/app/admin/fields': '系統設置 / 字段管理',
+    '/app/admin/templates': '模板管理',
+    '/app/admin/users': '用戶管理',
+    '/app/admin/tasks': '任務分配',
+    '/app/tasks': '我的任務'
+  }
+  return map[route.path] || ''
+})
+
+const handleCommand = (command: string) => {
+  if (command === 'logout') {
+    localStorage.removeItem('token')
+    localStorage.removeItem('user')
+    router.push('/login')
+  }
+}
+</script>
+
+<style scoped>
+.layout-container {
+  height: 100vh;
+}
+.aside {
+  background-color: #fff;
+  border-right: 1px solid #f0f0ff;
+  display: flex;
+  flex-direction: column;
+}
+.aside-footer {
+  padding: 16px;
+  border-top: 1px solid #f8faff;
+  display: flex;
+  justify-content: center;
+}
+.el-menu-vertical {
+  flex: 1;
+  border-right: none;
+}
+.logo {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: bold;
+  color: #5856d6;
+  border-bottom: 1px solid #f8faff;
+  cursor: pointer;
+}
+.logo-icon {
+  font-size: 22px;
+}
+.header {
+  background-color: #fff;
+  border-bottom: 1px solid #f0f0ff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+}
+.page-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+}
+.user-info {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 8px;
+  transition: background 0.3s;
+}
+.user-info:hover {
+  background-color: #f8faff;
+}
+.nickname {
+  margin: 0 8px;
+  font-weight: 500;
+  color: #333;
+}
+.main {
+  background-color: #f8faff;
+  padding: 24px;
+}
+:deep(.el-menu) {
+  border-right: none;
+}
+:deep(.el-menu-item.is-active) {
+  background-color: #f0f0ff;
+  border-right: 3px solid #5856d6;
+}
+</style>
