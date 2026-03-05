@@ -4,20 +4,26 @@ from datetime import datetime
 
 class Token(BaseModel):
     access_token: str
+    refresh_token: Optional[str] = None
     token_type: str = "bearer"
 
 class ExternalTokenLoginRequest(BaseModel):
     external_access_token: str
 
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
 # --- 用戶相關 ---
 class UserBase(BaseModel):
     username: str
+    omeuser_id: Optional[str] = None
     nickname: Optional[str] = None
     email: Optional[EmailStr] = None
     role: int
     status: int
     ecosystem: Optional[str] = None
     superior: Optional[str] = None
+    level: Optional[str] = None
 
 class UserCreate(UserBase):
     oidc_openid: str
@@ -29,8 +35,11 @@ class UserUpdate(BaseModel):
     status: Optional[int] = None
     ecosystem: Optional[str] = None
     superior: Optional[str] = None
+    level: Optional[str] = None
+    omeuser_id: Optional[str] = None
 
 class UserOut(UserBase):
+    email: Optional[str] = None
     user_id: int
     create_time: datetime
     update_time: Optional[datetime] = None
@@ -178,6 +187,20 @@ class TaskBase(BaseModel):
 class TaskCreate(TaskBase):
     pass
 
+class TaskAssignBulkRequest(BaseModel):
+    task_name: str
+    template_id: int
+    deadline: datetime
+    priority: int = 1
+    task_desc: Optional[str] = None
+    task_image: Optional[str] = None
+    selected_tag_keys: List[str] = []
+    selected_user_names: List[str] = []
+
+class TaskAssignBulkResult(BaseModel):
+    created: int
+    skipped_not_found: List[str] = []
+
 class TaskUpdate(BaseModel):
     status: Optional[int] = None
 
@@ -195,4 +218,14 @@ class TaskOut(TaskBase):
 
 class TaskPage(BaseModel):
     items: List[TaskOut]
+    total: int
+
+class AccountUserOut(BaseModel):
+    userId: Optional[str] = None
+    userName: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+
+class AccountUserPage(BaseModel):
+    items: List[AccountUserOut]
     total: int

@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+import asyncio
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from app.core.database import get_db
@@ -10,10 +11,20 @@ from app.schemas.schemas import (
     TaskOut, TaskCreate,
     FieldGroupOut, FieldGroupCreate, FieldGroupUpdate,
     TemplateSectionBase, TemplateSectionOut,
-    TaskPage, UserPage
+    TaskPage, UserPage,
+    AccountUserPage, AccountUserOut,
+    TaskAssignBulkRequest, TaskAssignBulkResult
 )
 from app.api.deps import get_current_admin
 from app.utils.drawio import extract_raw_xml
+from app.core.integrations import (
+    IntegrationError,
+    fetch_rms_label_groups,
+    normalize_account_user,
+    pick_best_account_user,
+    search_account_users,
+)
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 router = APIRouter(dependencies=[Depends(get_current_admin)])
 
@@ -544,6 +555,16 @@ def delete_template(template_id: int, db: Session = Depends(get_db)):
     return {"message": "Template deleted"}
 
 # --- 任務分配 ---
+@router.get("/rms/label-groups")
+async def get_rms_label_groups():
+    try:
+        return await fetch_rms_label_groups()
+    except IntegrationError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
 @router.post("/task/assign", response_model=TaskOut)
 def assign_task(task_in: TaskCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_admin)):
     try:
@@ -571,6 +592,203 @@ def assign_task(task_in: TaskCreate, db: Session = Depends(get_db), current_user
         print(f"Assign Task Error: {str(e)}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/task/assign_bulk", response_model=TaskAssignBulkResult)
+async def assign_task_bulk(
+    request: Request,
+    task_in: TaskAssignBulkRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    try:
+        external_token = request.headers.get("x-external-token") or request.headers.get("x-external-access-token")
+        selected_names = set([str(x).strip() for x in (task_in.selected_user_names or []) if str(x).strip()])
+        name_level_map = {}
+
+        if task_in.selected_tag_keys:
+            payload = await fetch_rms_label_groups()
+            groups = payload if isinstance(payload, list) else (
+                payload.get("items") if isinstance(payload, dict) and isinstance(payload.get("items"), list) else
+                payload.get("groups") if isinstance(payload, dict) and isinstance(payload.get("groups"), list) else
+                []
+            )
+            label_map = {}
+            for g in groups:
+                if not isinstance(g, dict):
+                    continue
+                gname = str(g.get("name") or g.get("groupName") or "").strip()
+                labels = g.get("labels") if isinstance(g.get("labels"), list) else []
+                for l in labels:
+                    if not isinstance(l, dict):
+                        continue
+                    lname = str(l.get("name") or l.get("labelName") or "").strip()
+                    key = f"{gname}::{lname}" if gname and lname else None
+                    employees = l.get("employees") if isinstance(l.get("employees"), list) else []
+                    if key:
+                        label_map[key] = [str(e).strip() for e in employees if str(e).strip()]
+                    if lname:
+                        label_map.setdefault(lname, [])
+                        label_map[lname].extend([str(e).strip() for e in employees if str(e).strip()])
+
+            for k in task_in.selected_tag_keys:
+                if k in label_map:
+                    expanded = label_map[k]
+                    selected_names.update(expanded)
+                    if k in ("4P", "4PB", "4PC", "5M", "6M"):
+                        for n in expanded:
+                            if n and n not in name_level_map:
+                                name_level_map[n] = k
+
+        selected_names = set([x for x in selected_names if x])
+        if not selected_names:
+            return {"created": 0, "skipped_not_found": []}
+
+        skipped_not_found: List[str] = []
+        target_users: List[User] = []
+
+        for name in sorted(selected_names):
+            try:
+                res = await search_account_users(keyword=name, skip=0, limit=20, access_token=external_token)
+                items = res.get("items") or []
+                if not items:
+                    skipped_not_found.append(name)
+                    continue
+                chosen = pick_best_account_user(name, items)
+                if not chosen:
+                    skipped_not_found.append(name)
+                    continue
+                norm = normalize_account_user(chosen)
+                account_id = (norm.get("userId") or "").strip() or None
+                display_name = (norm.get("userName") or "").strip() or name
+                username = display_name
+
+                attempt = 0
+                while True:
+                    try:
+                        user = None
+                        if account_id:
+                            user = db.query(User).filter(User.omeuser_id == account_id).first()
+                        if not user:
+                            user = db.query(User).filter(User.username == username).first()
+                        if not user:
+                            email = (norm.get("email") or "").strip() or None
+                            if email and "@" not in email:
+                                email = None
+                            user = User(
+                                username=username,
+                                omeuser_id=account_id,
+                                nickname=display_name,
+                                email=email,
+                                role=0,
+                                status=1,
+                                oidc_openid=f"jit:{account_id or username}",
+                                hashed_password="",
+                            )
+                            db.add(user)
+                        else:
+                            user.status = 1
+                            if account_id and not (getattr(user, "omeuser_id", None) or "").strip():
+                                user.omeuser_id = account_id
+                            if display_name and not user.nickname:
+                                user.nickname = display_name
+                            if norm.get("email") and not user.email:
+                                email = (str(norm.get("email") or "")).strip()
+                                if email and "@" in email:
+                                    user.email = email
+                        if name in name_level_map and not (getattr(user, "level", None) or "").strip():
+                            user.level = name_level_map[name]
+                        db.commit()
+                        db.refresh(user)
+                        target_users.append(user)
+                        break
+                    except IntegrityError:
+                        db.rollback()
+                        existing = None
+                        if account_id:
+                            existing = db.query(User).filter(User.omeuser_id == account_id).first()
+                        if not existing:
+                            existing = db.query(User).filter(User.username == username).first()
+                        if not existing:
+                            raise
+                        user = existing
+                        if name in name_level_map and not (getattr(user, "level", None) or "").strip():
+                            user.level = name_level_map[name]
+                            db.commit()
+                            db.refresh(user)
+                        target_users.append(user)
+                        break
+                    except OperationalError as e:
+                        db.rollback()
+                        code = None
+                        try:
+                            code = int(getattr(getattr(e, "orig", None), "args", [None])[0])
+                        except Exception:
+                            code = None
+                        if code in (1205, 1213) and attempt < 2:
+                            attempt += 1
+                            await asyncio.sleep(0.2 * attempt)
+                            continue
+                        raise
+            except IntegrationError:
+                raise
+            except SQLAlchemyError:
+                db.rollback()
+                skipped_not_found.append(name)
+            except Exception:
+                skipped_not_found.append(name)
+
+        unique_user_ids = []
+        seen = set()
+        for u in target_users:
+            if u.user_id in seen:
+                continue
+            seen.add(u.user_id)
+            unique_user_ids.append(u.user_id)
+
+        tasks = []
+        for uid in unique_user_ids:
+            tasks.append(Task(
+                task_name=task_in.task_name,
+                template_id=task_in.template_id,
+                target_user_id=uid,
+                task_image=task_in.task_image,
+                deadline=task_in.deadline,
+                priority=task_in.priority,
+                task_desc=task_in.task_desc,
+                assign_user_id=current_user.user_id,
+                status=0,
+            ))
+
+        if tasks:
+            db.add_all(tasks)
+        attempt = 0
+        while True:
+            try:
+                db.commit()
+                break
+            except OperationalError as e:
+                db.rollback()
+                code = None
+                try:
+                    code = int(getattr(getattr(e, "orig", None), "args", [None])[0])
+                except Exception:
+                    code = None
+                if code in (1205, 1213) and attempt < 2:
+                    attempt += 1
+                    await asyncio.sleep(0.2 * attempt)
+                    if tasks:
+                        db.add_all(tasks)
+                    continue
+                raise
+        return {"created": len(tasks), "skipped_not_found": skipped_not_found}
+    except IntegrationError as e:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/task/list", response_model=TaskPage)
 def get_all_tasks(

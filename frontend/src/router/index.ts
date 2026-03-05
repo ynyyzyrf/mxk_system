@@ -21,7 +21,7 @@ const router = createRouter({
         {
           path: '',
           name: 'Home',
-          redirect: '/tasks'
+          redirect: '/app/tasks'
         },
         {
           path: 'tasks',

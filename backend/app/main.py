@@ -8,6 +8,7 @@ from app.models import models # 確保模型被導入，否則 create_all 無效
 import traceback
 import logging
 import os
+from sqlalchemy import inspect, text
 
 # 配置日誌
 logging.basicConfig(level=logging.INFO)
@@ -23,6 +24,15 @@ def startup_event():
         # 這會創建所有繼承自 Base 的模型對應的表
         # 如果表已存在，它會自動跳過，不會覆蓋數據
         Base.metadata.create_all(bind=engine)
+        insp = inspect(engine)
+        if insp.has_table("sys_user"):
+            cols = {c.get("name") for c in insp.get_columns("sys_user")}
+            if "level" not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE sys_user ADD COLUMN level VARCHAR(10) NULL"))
+            if "omeuser_id" not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE sys_user ADD COLUMN omeuser_id VARCHAR(64) NULL"))
         logger.info("Database tables verified/created successfully.")
     except Exception as e:
         logger.error(f"Error creating database tables: {e}")

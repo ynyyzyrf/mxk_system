@@ -8,6 +8,7 @@ class User(Base):
     __tablename__ = "sys_user"
     user_id = Column(BigInteger, primary_key=True, index=True)
     username = Column(String(50), unique=True, nullable=False)
+    omeuser_id = Column(String(64), unique=True)
     nickname = Column(String(50))
     email = Column(String(100))
     role = Column(TINYINT, default=0)  # 0-普通用戶, 1-管理員
@@ -15,6 +16,7 @@ class User(Base):
     oidc_openid = Column(String(100), unique=True, nullable=False)
     ecosystem = Column(String(100))
     superior = Column(String(50))
+    level = Column(String(10))
     hashed_password = Column(String(100))
     create_time = Column(DateTime, server_default=func.now())
     update_time = Column(DateTime, onupdate=func.now())

@@ -14,7 +14,11 @@
             {{ row.template?.template_name }}
           </template>
         </el-table-column>
-        <el-table-column prop="deadline" label="截止日期" />
+        <el-table-column label="截止日期">
+          <template #default="{ row }">
+            {{ formatDateTime(row.deadline) }}
+          </template>
+        </el-table-column>
         <el-table-column label="優先級">
           <template #default="{ row }">
             <el-tag :type="getPriorityType(row.priority)">{{ getPriorityName(row.priority) }}</el-tag>
@@ -58,6 +62,26 @@ import { ref, onMounted, computed } from 'vue'
 import axios from 'axios'
 
 const tasks = ref([])
+
+const formatDateTime = (value: any) => {
+  if (!value) return ''
+  if (value instanceof Date) {
+    const y = value.getFullYear()
+    const m = String(value.getMonth() + 1).padStart(2, '0')
+    const d = String(value.getDate()).padStart(2, '0')
+    const hh = String(value.getHours()).padStart(2, '0')
+    const mm = String(value.getMinutes()).padStart(2, '0')
+    const ss = String(value.getSeconds()).padStart(2, '0')
+    return `${y}-${m}-${d} ${hh}:${mm}:${ss}`
+  }
+  if (typeof value === 'string') {
+    let s = value.replace('T', ' ').replace('Z', '')
+    s = s.replace(/\.\d+/, '')
+    s = s.replace(/([+-]\d{2}:?\d{2})$/, '')
+    return s.trim()
+  }
+  return String(value)
+}
 
 // 分頁相關
 const currentPage = ref(1)

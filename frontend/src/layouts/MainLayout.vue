@@ -1,11 +1,13 @@
 <template>
   <el-container class="layout-container">
-    <el-aside v-if="isAdmin && !isViewAsUser" width="220px" class="aside">
-      <div class="logo" @click="$router.push('/')">
+    <el-aside width="220px" class="aside">
+      <div class="logo">
         <el-icon class="logo-icon"><Files /></el-icon>
         <span>模型庫</span>
       </div>
+
       <el-menu
+        v-if="isAdmin && !isViewAsUser"
         :default-active="activeMenu"
         class="el-menu-vertical"
         router
@@ -28,34 +30,37 @@
           <span>任務分配</span>
         </el-menu-item>
       </el-menu>
-      
-      <div class="aside-footer">
+
+      <el-menu
+        v-else
+        :default-active="activeMenu"
+        class="el-menu-vertical"
+        router
+        active-text-color="#5856d6"
+      >
+        <el-menu-item index="/app/tasks">
+          <el-icon><List /></el-icon>
+          <span>我的任務</span>
+        </el-menu-item>
+      </el-menu>
+
+      <div class="aside-footer" v-if="isAdmin">
         <el-button type="primary" link @click="toggleViewMode">
           <el-icon><Switch /></el-icon>
-          <span style="margin-left: 5px">切換到填寫端</span>
+          <span style="margin-left: 5px">{{ isViewAsUser ? '切換回管理端' : '切換到填寫端' }}</span>
         </el-button>
       </div>
     </el-aside>
     <el-container>
       <el-header class="header">
         <div class="header-left">
-          <div v-if="!isAdmin || isViewAsUser" class="logo" @click="$router.push('/')">
+          <div v-if="!isAdmin || isViewAsUser" class="logo">
             <el-icon class="logo-icon"><Files /></el-icon>
-            <span>模型庫平台</span>
+            <span>我的任務</span>
           </div>
           <span v-else class="page-title">{{ getPageTitle }}</span>
         </div>
         <div class="header-right">
-          <el-button 
-            v-if="isAdmin && isViewAsUser" 
-            type="primary" 
-            size="small" 
-            @click="toggleViewMode"
-            style="margin-right: 20px"
-          >
-            切換回管理端
-          </el-button>
-          
           <el-dropdown @command="handleCommand">
             <span class="user-info">
               <el-avatar :size="32" icon="UserFilled" />
@@ -81,12 +86,14 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Setting, Document, User, Calendar, List, ArrowDown, Files, Edit, Switch } from '@element-plus/icons-vue'
+import { useAuthStore } from '../store/auth'
 
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
 
-const user = JSON.parse(localStorage.getItem('user') || '{}')
-const isAdmin = computed(() => user.role === 1)
+const user = computed(() => authStore.user || JSON.parse(localStorage.getItem('user') || 'null') || {})
+const isAdmin = computed(() => user.value?.role === 1)
 const isViewAsUser = ref(false)
 const activeMenu = computed(() => route.path)
 
@@ -112,8 +119,7 @@ const getPageTitle = computed(() => {
 
 const handleCommand = (command: string) => {
   if (command === 'logout') {
-    localStorage.removeItem('token')
-    localStorage.removeItem('user')
+    authStore.logout()
     router.push('/login')
   }
 }
@@ -149,7 +155,7 @@ const handleCommand = (command: string) => {
   font-weight: bold;
   color: #5856d6;
   border-bottom: 1px solid #f8faff;
-  cursor: pointer;
+  cursor: default;
 }
 .logo-icon {
   font-size: 22px;

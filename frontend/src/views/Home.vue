@@ -12,7 +12,26 @@
         </el-button>
       </div>
       <div class="nav-right">
-        <el-button type="primary" class="login-nav-btn" @click="goToLogin">登入</el-button>
+        <el-button
+          v-if="!isLoggedIn"
+          type="primary"
+          class="login-nav-btn"
+          @click="goToLogin"
+        >
+          登入
+        </el-button>
+        <el-dropdown v-else @command="handleCommand">
+          <span class="user-info">
+            <span class="nickname">{{ displayName }}</span>
+            <el-icon><Right /></el-icon>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="enter">進入系統</el-dropdown-item>
+              <el-dropdown-item command="logout">退出登錄</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </nav>
 
@@ -46,17 +65,53 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { Files, HomeFilled, DocumentCopy, Right } from '@element-plus/icons-vue'
 
 const router = useRouter()
+
+const token = computed(() => localStorage.getItem('token') || '')
+const user = computed(() => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null')
+  } catch {
+    return null
+  }
+})
+const isLoggedIn = computed(() => Boolean(token.value))
+const displayName = computed(() => user.value?.nickname || user.value?.username || '已登入')
 
 const goToLogin = () => {
   router.push('/login')
 }
 
 const handleAction = async (roleType: 'admin' | 'user') => {
-  router.push('/login')
+  if (!token.value) {
+    router.push('/login')
+    return
+  }
+  const isAdmin = user.value?.role === 1
+  if (roleType === 'admin' && isAdmin) {
+    router.push('/app/admin/tasks')
+    return
+  }
+  router.push('/app/tasks')
+}
+
+const handleCommand = (command: string) => {
+  if (command === 'enter') {
+    const isAdmin = user.value?.role === 1
+    router.push(isAdmin ? '/app/admin/tasks' : '/app/tasks')
+    return
+  }
+  if (command === 'logout') {
+    localStorage.removeItem('token')
+    localStorage.removeItem('refresh_token')
+    localStorage.removeItem('user')
+    localStorage.removeItem('external_token')
+    router.push('/login')
+  }
 }
 </script>
 
@@ -111,6 +166,21 @@ const handleAction = async (roleType: 'admin' | 'user') => {
   border: none;
   padding: 10px 24px;
   border-radius: 8px;
+}
+
+.user-info {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: #f0f0ff;
+  color: #5856d6;
+  gap: 6px;
+}
+
+.nickname {
+  font-weight: 600;
 }
 
 .hero {

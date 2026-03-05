@@ -2,20 +2,6 @@ import { defineStore } from 'pinia'
 import axios from 'axios'
 import { getExternalEmployeeInfo } from '../services/external'
 
-// 配置 axios 實例指向後端 API
-const api = axios.create({
-  baseURL: '/api' // 假設 vite proxy 轉發 /api 到後端
-})
-
-// 添加請求攔截器，自動攜帶 token
-api.interceptors.request.use(config => {
-  const token = localStorage.getItem('token')
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
-  }
-  return config
-})
-
 interface User {
   user_id: number
   username: string
@@ -31,13 +17,15 @@ interface AuthState {
   token: string
   user: User | null
   externalEmployee: any
+  refreshToken: string
 }
 
 export const useAuthStore = defineStore('auth', {
   state: (): AuthState => ({
     token: localStorage.getItem('token') || '',
     user: JSON.parse(localStorage.getItem('user') || 'null'),
-    externalEmployee: null
+    externalEmployee: null,
+    refreshToken: localStorage.getItem('refresh_token') || ''
   }),
 
   actions: {
@@ -73,12 +61,14 @@ export const useAuthStore = defineStore('auth', {
       localStorage.setItem('external_token', access_token)
 
       // 2. 使用外部 access_token 向後端兌換本地 JWT
-      const res = await api.post('/auth/external/token_login', {
+      const res = await axios.post('/api/auth/external/token_login', {
         external_access_token: access_token,
       })
 
       this.token = res.data.access_token
       localStorage.setItem('token', this.token)
+      this.refreshToken = res.data.refresh_token || ''
+      if (this.refreshToken) localStorage.setItem('refresh_token', this.refreshToken)
       
       // 3. 獲取用戶信息
       await this.fetchMe()
@@ -90,9 +80,22 @@ export const useAuthStore = defineStore('auth', {
     },
 
     async fetchMe() {
-      const res = await api.get('/auth/me')
+      const res = await axios.get('/api/auth/me')
       this.user = res.data
       localStorage.setItem('user', JSON.stringify(this.user))
+    },
+
+    async refreshSession() {
+      const rt = this.refreshToken || localStorage.getItem('refresh_token') || ''
+      if (!rt) {
+        throw new Error('Missing refresh_token')
+      }
+      const res = await axios.post('/api/auth/refresh', { refresh_token: rt })
+      this.token = res.data.access_token
+      localStorage.setItem('token', this.token)
+      this.refreshToken = res.data.refresh_token || rt
+      if (this.refreshToken) localStorage.setItem('refresh_token', this.refreshToken)
+      return this.token
     },
 
     async fetchExternalEmployeeInfo() {
@@ -108,9 +111,11 @@ export const useAuthStore = defineStore('auth', {
       this.token = ''
       this.user = null
       this.externalEmployee = null
+      this.refreshToken = ''
       localStorage.removeItem('token')
       localStorage.removeItem('user')
       localStorage.removeItem('external_token')
+      localStorage.removeItem('refresh_token')
     }
   }
 })

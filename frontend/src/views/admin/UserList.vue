@@ -8,8 +8,12 @@
       </template>
       
       <el-table :data="users" style="width: 100%">
-        <el-table-column prop="username" label="用戶名" />
-        <el-table-column prop="nickname" label="暱稱" />
+        <el-table-column label="用戶">
+          <template #default="{ row }">
+            {{ row.nickname || row.username }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="level" label="層級" />
         <el-table-column prop="ecosystem" label="所屬部門" />
         <el-table-column prop="superior" label="上級" />
         <el-table-column prop="role" label="角色">
@@ -58,6 +62,15 @@
             <el-radio :label="1">管理員</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item label="層級">
+          <el-select v-model="editForm.level" placeholder="可不填" clearable style="width: 100%">
+            <el-option label="4P" value="4P" />
+            <el-option label="4PB" value="4PB" />
+            <el-option label="4PC" value="4PC" />
+            <el-option label="5M" value="5M" />
+            <el-option label="6M" value="6M" />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -72,12 +85,12 @@ import { ref, onMounted } from 'vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 
-const users = ref([])
+const users = ref<any[]>([])
 const currentPage = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 const dialogVisible = ref(false)
-const editForm = ref({ user_id: 0, role: 0 })
+const editForm = ref<{ user_id: number; role: number; level: string }>({ user_id: 0, role: 0, level: '' })
 
 const fetchUsers = async () => {
   try {
@@ -115,7 +128,7 @@ const handleCurrentChange = (val: number) => {
 }
 
 const handleEdit = (row: any) => {
-  editForm.value = { user_id: row.user_id, role: row.role }
+  editForm.value = { user_id: row.user_id, role: row.role, level: String(row.level || '') }
   dialogVisible.value = true
 }
 
@@ -133,7 +146,10 @@ const handleStatusChange = async (row: any) => {
 
 const submitEdit = async () => {
   try {
-    await axios.put(`/api/admin/user/edit/${editForm.value.user_id}`, { role: editForm.value.role }, {
+    await axios.put(`/api/admin/user/edit/${editForm.value.user_id}`, {
+      role: editForm.value.role,
+      level: editForm.value.level ? editForm.value.level : null,
+    }, {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     })
     ElMessage.success('角色更新成功')
