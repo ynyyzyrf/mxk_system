@@ -6,11 +6,13 @@ pydantic[email]
 pydantic-settings
 PyJWT>=2.8.0
 passlib[bcrypt]
+bcrypt<4.0.0
 python-multipart
 requests
 python-dotenv
 alembic
 openpyxl
+pandas
 httpx
 wheel>=0.46.2
 cryptography

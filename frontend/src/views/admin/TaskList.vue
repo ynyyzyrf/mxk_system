@@ -16,13 +16,10 @@
             <el-button type="primary" plain style="width: 100%" @click="selectorVisible = true">
               請選擇
             </el-button>
-            <div v-if="taskForm.selected_user_names.length || taskForm.selected_tag_keys.length" style="margin-top: 10px">
+            <div v-if="taskForm.selected_user_names.length" style="margin-top: 10px">
               <div style="display: flex; flex-wrap: wrap; gap: 6px">
                 <el-tag v-for="u in taskForm.selected_user_names" :key="`u:${u}`" closable @close="removeSelectedUser(u)">
                   {{ u }}
-                </el-tag>
-                <el-tag v-for="k in taskForm.selected_tag_keys" :key="`t:${k}`" type="info" closable @close="removeSelectedTag(k)">
-                  {{ k }}
                 </el-tag>
               </div>
             </div>
@@ -73,50 +70,9 @@
           <el-button type="primary" :loading="assigning" :disabled="assigning" @click="handleAssign">分配任務</el-button>
         </el-form-item>
       </el-form>
-
-      <el-divider />
-
-      <h3>已分配任務</h3>
-      <el-table :data="allTasks" style="width: 100%">
-        <el-table-column prop="task_name" label="任務名稱" />
-        <el-table-column label="分配給">
-          <template #default="{ row }">
-            {{ row.target_user?.nickname || row.target_user?.username }}
-          </template>
-        </el-table-column>
-        <el-table-column label="截止日期">
-          <template #default="{ row }">
-            {{ formatDateTime(row.deadline) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="優先級">
-          <template #default="{ row }">
-            <el-tag :type="getPriorityType(row.priority)">{{ getPriorityName(row.priority) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="狀態">
-          <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)">{{ getStatusName(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <div style="margin-top: 20px; display: flex; justify-content: flex-end;">
-        <el-pagination
-          v-model:current-page="currentPage"
-          v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 50, 100]"
-          :background="true"
-          layout="total, sizes, prev, pager, next, jumper"
-          :total="total"
-          @size-change="handleSizeChange"
-          @current-change="handleCurrentChange"
-        />
-      </div>
     </el-card>
     <RmsUserSelector
       v-model="selectorVisible"
-      v-model:selectedTagKeys="taskForm.selected_tag_keys"
       v-model:selectedUserNames="taskForm.selected_user_names"
     />
   </div>
@@ -130,10 +86,6 @@ import { Plus } from '@element-plus/icons-vue'
 import RmsUserSelector from '@/components/RmsUserSelector.vue'
 
 const templates = ref([])
-const allTasks = ref([])
-const currentPage = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
 const selectorVisible = ref(false)
 const assigning = ref(false)
 const taskForm = ref({
@@ -167,69 +119,15 @@ const handleUploadSuccess = (res: any) => {
   ElMessage.success('圖片上傳成功')
 }
 
-const formatDateTime = (value: any) => {
-  if (!value) return ''
-  if (value instanceof Date) {
-    const y = value.getFullYear()
-    const m = String(value.getMonth() + 1).padStart(2, '0')
-    const d = String(value.getDate()).padStart(2, '0')
-    const hh = String(value.getHours()).padStart(2, '0')
-    const mm = String(value.getMinutes()).padStart(2, '0')
-    const ss = String(value.getSeconds()).padStart(2, '0')
-    return `${y}-${m}-${d} ${hh}:${mm}:${ss}`
-  }
-  if (typeof value === 'string') {
-    let s = value.replace('T', ' ').replace('Z', '')
-    s = s.replace(/\.\d+/, '')
-    s = s.replace(/([+-]\d{2}:?\d{2})$/, '')
-    return s.trim()
-  }
-  return String(value)
-}
-
-const getPriorityName = (p: number) => ['低', '中', '高'][p]
-const getPriorityType = (p: number) => ['info', 'warning', 'danger'][p]
-const getStatusName = (s: number) => ['待完成', '已完成', '逾期', '已取消'][s]
-const getStatusType = (s: number) => ['info', 'success', 'warning', 'danger'][s]
-
-const fetchData = async () => {
+const fetchTemplates = async () => {
   try {
     const headers = { Authorization: `Bearer ${localStorage.getItem('token')}` }
-    const [tRes, taskRes] = await Promise.all([
-      axios.get('/api/admin/template/list', { headers }),
-      axios.get('/api/admin/task/list', {
-        headers,
-        params: {
-          skip: (currentPage.value - 1) * pageSize.value,
-          limit: pageSize.value
-        }
-      })
-    ])
-    templates.value = tRes.data
-    
-    // 兼容處理：如果後端未重啟返回的是數組，則直接使用；如果是分頁對象，則取 items
-    if (Array.isArray(taskRes.data)) {
-      allTasks.value = taskRes.data
-      total.value = taskRes.data.length
-    } else {
-      allTasks.value = taskRes.data.items || []
-      total.value = taskRes.data.total || 0
-    }
+    const res = await axios.get('/api/admin/template/options', { headers })
+    templates.value = res.data
   } catch (error: any) {
     console.error('Fetch error:', error)
-    ElMessage.error('數據加載失敗')
+    ElMessage.error('模板加載失敗')
   }
-}
-
-const handleSizeChange = (val: number) => {
-  pageSize.value = val
-  currentPage.value = 1
-  fetchData()
-}
-
-const handleCurrentChange = (val: number) => {
-  currentPage.value = val
-  fetchData()
 }
 
 const handleAssign = async () => {
@@ -241,13 +139,14 @@ const handleAssign = async () => {
       return
     }
 
-    if (taskForm.value.selected_tag_keys.length === 0 && taskForm.value.selected_user_names.length === 0) {
-      ElMessage.warning('請選擇可見範圍')
+    if (taskForm.value.selected_user_names.length === 0) {
+      ElMessage.warning('請選擇用戶')
       return
     }
 
     assigning.value = true
     loading = ElLoading.service({ lock: true, text: '當前數據量較大，請您耐心等待' })
+    taskForm.value.selected_tag_keys = []
     const res = await axios.post('/api/admin/task/assign_bulk', taskForm.value, {
       headers: {
         Authorization: `Bearer ${localStorage.getItem('token')}`,
@@ -256,7 +155,7 @@ const handleAssign = async () => {
     })
     const created = Number(res.data?.created ?? 0)
     ElMessage.success(created > 0 ? `成功分配給 ${created} 位用戶` : '已提交分配請求')
-    await fetchData()
+    await fetchTemplates()
     // 清空表單
     taskForm.value = {
       task_name: '',
@@ -282,11 +181,7 @@ const removeSelectedUser = (u: string) => {
   taskForm.value.selected_user_names = taskForm.value.selected_user_names.filter(x => x !== u)
 }
 
-const removeSelectedTag = (k: string) => {
-  taskForm.value.selected_tag_keys = taskForm.value.selected_tag_keys.filter(x => x !== k)
-}
-
-onMounted(fetchData)
+onMounted(fetchTemplates)
 </script>
 
 <style scoped>

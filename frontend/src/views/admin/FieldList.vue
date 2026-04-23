@@ -4,46 +4,59 @@
       <el-tab-pane label="字段列表" name="fields">
         <el-card class="box-card">
           <template #header>
-        <div class="card-header">
-          <span>字段列表</span>
-          <div class="header-right">
-            <el-input 
-              v-model="searchQuery" 
-              placeholder="搜索字段名稱" 
-              prefix-icon="Search"
-              clearable 
-              style="width: 200px; margin-right: 15px;"
-              @input="handleSearch"
-            />
-            <el-select 
-              v-model="filterTemplateId" 
-              placeholder="篩選關聯模板" 
-              clearable 
-              filterable
-              style="width: 200px; margin-right: 15px;"
-              @change="handleFilterChange"
-            >
-              <el-option 
-                v-for="item in templateOptions" 
-                :key="item.template_id" 
-                :label="item.template_name" 
-                :value="item.template_id" 
+            <div class="card-header">
+              <span>字段列表</span>
+            </div>
+          </template>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <el-input
+                v-model="searchQuery"
+                clearable
+                placeholder="搜索字段名稱"
+                style="width: 320px"
+                @keyup.enter="handleSearch"
+                @clear="handleSearch"
+              >
+                <template #append>
+                  <el-button type="primary" @click="handleSearch">搜索</el-button>
+                </template>
+              </el-input>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <el-select
+                v-model="filterTemplateId"
+                filterable
+                clearable
+                placeholder="搜索模板"
+                style="width: 320px"
+                @change="handleFilterChange"
+                @clear="handleFilterChange"
+              >
+                <el-option
+                  v-for="item in templateOptions"
+                  :key="item.template_id"
+                  :label="item.template_name"
+                  :value="item.template_id"
+                />
+              </el-select>
+              <el-button type="success" @click="handleImportClick">
+                <el-icon><Upload /></el-icon> 導入字段
+              </el-button>
+              <input
+                type="file"
+                ref="fileInput"
+                style="display: none"
+                accept=".xlsx, .xls"
+                @change="handleFileChange"
               />
-            </el-select>
-            <el-button type="success" @click="handleImportClick" style="margin-right: 10px;">
-              <el-icon><Upload /></el-icon> 導入字段
-            </el-button>
-            <input
-              type="file"
-              ref="fileInput"
-              style="display: none"
-              accept=".xlsx, .xls"
-              @change="handleFileChange"
-            />
-            <el-button type="primary" @click="handleAdd">添加字段</el-button>
+              <el-button type="warning" @click="handleExportFields">
+                <el-icon><Download /></el-icon> 導出字段
+              </el-button>
+              <el-button type="primary" @click="handleAdd">添加字段</el-button>
+            </div>
           </div>
-        </div>
-      </template>
       
       <el-table :data="pagedFields" style="width: 100%">
         <el-table-column prop="field_name" label="字段名稱" />
@@ -203,10 +216,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus, Upload, Search } from '@element-plus/icons-vue'
+import { Delete, Plus, Upload, Download } from '@element-plus/icons-vue'
+import * as XLSX from 'xlsx'
 
 import FieldTransfer from '@/components/FieldTransfer.vue'
 
@@ -286,6 +300,10 @@ const handleCurrentChange = (val: number) => {
 const handleSearch = () => {
   currentPage.value = 1
 }
+
+watch(searchQuery, () => {
+  currentPage.value = 1
+})
 
 const getFieldTypeName = (type: string) => {
   const map: any = {
@@ -548,6 +566,50 @@ const handleGroupSubmit = async () => {
     ElMessage.error('操作失敗')
   }
 }
+// 導出字段功能
+const handleExportFields = () => {
+  try {
+    // 獲取經過篩選的所有字段（包含搜索和模板篩選）
+    const fieldsToExport = filteredFields.value.map((field: any) => ({
+      '字段名稱': field.field_name
+    }))
+
+    if (fieldsToExport.length === 0) {
+      ElMessage.warning('當前沒有可導出的字段')
+      return
+    }
+
+    // 創建工作表
+    const worksheet = XLSX.utils.json_to_sheet(fieldsToExport)
+    
+    // 創建工作簿
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, worksheet, '字段列表')
+    
+    // 生成文件名（帶時間戳和模板名稱）
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5)
+    let filename = '字段列表'
+    
+    // 如果有篩選模板，在文件名中包含模板名稱
+    if (filterTemplateId.value) {
+      const selectedTemplate = templateOptions.value.find((t: any) => t.template_id === filterTemplateId.value)
+      if (selectedTemplate) {
+        filename = `${selectedTemplate.template_name}_字段列表`
+      }
+    }
+    
+    filename = `${filename}_${timestamp}.xlsx`
+    
+    // 導出文件
+    XLSX.writeFile(workbook, filename)
+    
+    ElMessage.success(`成功導出 ${fieldsToExport.length} 個字段`)
+  } catch (error) {
+    console.error('導出失敗', error)
+    ElMessage.error('導出失敗，請重試')
+  }
+}
+
 
 onMounted(() => {
   fetchFields()

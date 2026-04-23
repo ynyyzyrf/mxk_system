@@ -6,6 +6,24 @@
           <span>用戶管理</span>
         </div>
       </template>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <el-input
+            v-model="keyword"
+            clearable
+            placeholder="搜索用戶名"
+            style="width: 320px"
+            @keyup.enter="handleSearch"
+            @clear="handleClear"
+          >
+            <template #append>
+              <el-button type="primary" @click="handleSearch">搜索</el-button>
+            </template>
+          </el-input>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px;"></div>
+      </div>
       
       <el-table :data="users" style="width: 100%">
         <el-table-column label="用戶">
@@ -65,6 +83,7 @@
         <el-form-item label="層級">
           <el-select v-model="editForm.level" placeholder="可不填" clearable style="width: 100%">
             <el-option label="4P" value="4P" />
+            <el-option label="4M" value="4M" />
             <el-option label="4PB" value="4PB" />
             <el-option label="4PC" value="4PC" />
             <el-option label="5M" value="5M" />
@@ -91,6 +110,7 @@ const pageSize = ref(10)
 const total = ref(0)
 const dialogVisible = ref(false)
 const editForm = ref<{ user_id: number; role: number; level: string }>({ user_id: 0, role: 0, level: '' })
+const keyword = ref('')
 
 const fetchUsers = async () => {
   try {
@@ -98,7 +118,8 @@ const fetchUsers = async () => {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
       params: {
         skip: (currentPage.value - 1) * pageSize.value,
-        limit: pageSize.value
+        limit: pageSize.value,
+        keyword: keyword.value.trim() ? keyword.value.trim() : undefined
       }
     })
     
@@ -114,6 +135,16 @@ const fetchUsers = async () => {
     console.error('Fetch users error:', error)
     ElMessage.error('獲取用戶列表失敗')
   }
+}
+
+const handleSearch = () => {
+  currentPage.value = 1
+  fetchUsers()
+}
+
+const handleClear = () => {
+  currentPage.value = 1
+  fetchUsers()
 }
 
 const handleSizeChange = (val: number) => {

@@ -11,6 +11,11 @@
       <el-table :data="pagedTemplates" style="width: 100%">
         <el-table-column prop="template_name" label="模板名稱" />
         <el-table-column prop="template_desc" label="描述" />
+        <el-table-column prop="tag" label="標籤" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.tag" type="info" size="small">{{ row.tag }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="model_type" label="模型類型">
           <template #default="{ row }">
             <span v-if="row.model_type === 1">通用模型</span>
@@ -53,6 +58,15 @@
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="form.template_desc" type="textarea" />
+        </el-form-item>
+        <el-form-item label="標籤">
+          <el-select v-model="form.tag" placeholder="請選擇標籤" clearable style="width: 100%">
+            <el-option label="道" value="道" />
+            <el-option label="法" value="法" />
+            <el-option label="術" value="術" />
+            <el-option label="器" value="器" />
+            <el-option label="勢" value="勢" />
+          </el-select>
         </el-form-item>
         <el-form-item label="模型類型">
         <el-radio-group v-model="form.model_type">

@@ -125,6 +125,7 @@ class TemplateBase(BaseModel):
     template_name: str
     template_desc: Optional[str] = None
     template_icon: Optional[str] = None
+    tag: Optional[str] = None  # 標簽：道、法、術、器、勢
     model_type: int = 0
     model_config_json: Optional[str] = None
     status: int = 0
@@ -137,6 +138,7 @@ class TemplateUpdate(BaseModel):
     template_name: Optional[str] = None
     template_desc: Optional[str] = None
     template_icon: Optional[str] = None
+    tag: Optional[str] = None  # 標簽：道、法、術、器、勢
     model_type: Optional[int] = None
     model_config_json: Optional[str] = None
     status: Optional[int] = None
@@ -155,6 +157,33 @@ class TemplateOut(TemplateBase):
     class Config:
         from_attributes = True
 
+class TemplateListOut(BaseModel):
+    template_id: int
+    template_name: str
+    template_desc: Optional[str] = None
+    template_icon: Optional[str] = None
+    tag: Optional[str] = None
+    model_type: int = 0
+    status: int = 0
+    use_count: int
+    create_time: datetime
+    update_time: Optional[datetime] = None
+    fields: List[TemplateFieldOut] = []
+    sections: List[TemplateSectionOut] = []
+
+    class Config:
+        from_attributes = True
+
+class TemplateOptionOut(BaseModel):
+    template_id: int
+    template_name: str
+    model_type: int = 0
+    status: int = 0
+    tag: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
 # --- 表單數據相關 ---
 class FormDataBase(BaseModel):
     task_id: int
@@ -163,6 +192,10 @@ class FormDataBase(BaseModel):
 
 class FormDataCreate(FormDataBase):
     pass
+
+class FormPreviewImageSaveRequest(BaseModel):
+    task_id: int
+    preview_image: str
 
 class FormDataOut(FormDataBase):
     data_id: int
@@ -220,6 +253,55 @@ class TaskPage(BaseModel):
     items: List[TaskOut]
     total: int
 
+class UserLiteOut(BaseModel):
+    user_id: int
+    username: str
+    nickname: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class FormDataLiteOut(BaseModel):
+    data_id: int
+    form_data: str
+    status: int = 0
+
+    class Config:
+        from_attributes = True
+
+class TaskListItemOut(BaseModel):
+    task_id: int
+    task_name: str
+    template_id: int
+    deadline: datetime
+    priority: int = 1
+    status: int = 0
+    create_time: datetime
+    update_time: Optional[datetime] = None
+    template: Optional[TemplateOptionOut] = None
+    target_user: Optional[UserLiteOut] = None
+    form_data: Optional[FormDataLiteOut] = None
+
+    class Config:
+        from_attributes = True
+
+class TaskListPage(BaseModel):
+    items: List[TaskListItemOut]
+    total: int
+
+
+class TaskGroupRow(BaseModel):
+    task_key: str
+    task_id: int
+    task_name: str
+    publish_time: datetime
+    priority: int
+
+
+class TaskGroupPage(BaseModel):
+    items: List[TaskGroupRow]
+    total: int
+
 class AccountUserOut(BaseModel):
     userId: Optional[str] = None
     userName: Optional[str] = None
@@ -228,4 +310,96 @@ class AccountUserOut(BaseModel):
 
 class AccountUserPage(BaseModel):
     items: List[AccountUserOut]
+    total: int
+
+
+class DashboardMemberRow(BaseModel):
+    user_id: int
+    member_name: str
+    level_tag: Optional[str] = None
+    completed_count: int = 0
+    total_count: int = 0
+    completion_rate: float = 0.0
+
+
+class DashboardMemberPage(BaseModel):
+    items: List[DashboardMemberRow]
+    total: int
+
+class DashboardStats(BaseModel):
+    total_members: int
+    overall_completion_rate: float
+    best_performance_label: str
+    best_performance_rate: float
+    needs_improvement_label: str
+    needs_improvement_rate: float
+    level_distribution: dict
+
+
+class DashboardTaskGroupRow(BaseModel):
+    task_key: str
+    task_name: str
+    deadline: datetime
+    assign_user_id: int
+    publish_time: datetime
+    total_count: int
+    completed_count: int
+
+
+class DashboardTaskGroupPage(BaseModel):
+    items: List[DashboardTaskGroupRow]
+    total: int
+
+
+class DashboardLevelUserRow(BaseModel):
+    user_id: int
+    member_name: str
+    level_tag: str
+    completed_count: int = 0
+    total_count: int = 0
+    completion_rate: float = 0.0
+
+
+class DashboardLevelUserPage(BaseModel):
+    items: List[DashboardLevelUserRow]
+    total: int
+
+
+class ExternalTaskListItem(BaseModel):
+    task_id: int
+    task_name: str
+    template_id: int
+    template_name: Optional[str] = None
+    deadline: datetime
+    priority: int
+    status: int
+    create_time: datetime
+    update_time: Optional[datetime] = None
+
+
+class ExternalTaskListPage(BaseModel):
+    username: str
+    items: List[ExternalTaskListItem]
+    total: int
+
+
+class ExternalTaskCompletionItem(BaseModel):
+    task_id: int
+    task_name: str
+    template_id: int
+    template_name: Optional[str] = None
+    status: int
+    deadline: datetime
+    priority: int
+    create_time: datetime
+    update_time: Optional[datetime] = None
+    submitted: bool = False
+    field_values: dict[str, Any] = {}
+    preview_image: Optional[str] = None
+
+
+class ExternalTaskCompletionPage(BaseModel):
+    username: str
+    task_name: str
+    items: List[ExternalTaskCompletionItem]
     total: int

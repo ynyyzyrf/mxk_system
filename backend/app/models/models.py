@@ -39,6 +39,7 @@ class Template(Base):
     template_name = Column(String(100), nullable=False)
     template_desc = Column(String(200))
     template_icon = Column(String(200))
+    tag = Column(String(20), nullable=True) # 標簽：道、法、術、器、勢
     model_type = Column(TINYINT, default=0) # 0-寫死, 1-通用
     model_config_json = Column("model_config", LONGTEXT) # 支持大型畫布數據
     status = Column(TINYINT, default=0) # 0-草稿, 1-已發布

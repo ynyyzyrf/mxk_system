@@ -43,7 +43,7 @@ async def introspect_token(token: str) -> Dict[str, Any]:
         except Exception as e:
             raise ExternalAuthError(f"Introspection error: {str(e)}")
 
-async def get_employee_info(token: str) -> Dict[str, Any]:
+async def get_employee_info(token: str, extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
     獲取外部員工信息
     """
@@ -51,9 +51,14 @@ async def get_employee_info(token: str) -> Dict[str, Any]:
     if not url:
         return {}
 
-    async with httpx.AsyncClient() as client:
+    timeout = httpx.Timeout(5.0, connect=5.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
         try:
             headers = {"Authorization": f"Bearer {token}"}
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    if v is not None and str(v).strip():
+                        headers[str(k)] = str(v)
             response = await client.get(url, headers=headers)
             if response.status_code == 200:
                 return response.json()

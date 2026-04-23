@@ -70,7 +70,7 @@ const handleLogin = async () => {
     const user = await authStore.login(username.value, password.value)
     ElMessage.success('登錄成功')
     if (user?.role === 1) {
-      router.push('/app/admin/fields')
+      router.push('/app/admin/dashboard')
     } else {
       router.push('/app/tasks')
     }

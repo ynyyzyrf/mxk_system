@@ -74,7 +74,7 @@ export const useAuthStore = defineStore('auth', {
       await this.fetchMe()
       
       // 4. (可選) 獲取外部員工信息
-      try { await this.fetchExternalEmployeeInfo() } catch (e) { console.warn(e) }
+      this.fetchExternalEmployeeInfo()
       
       return this.user
     },

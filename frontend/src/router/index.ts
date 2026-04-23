@@ -21,7 +21,7 @@ const router = createRouter({
         {
           path: '',
           name: 'Home',
-          redirect: '/app/tasks'
+          redirect: '/app/admin/dashboard'
         },
         {
           path: 'tasks',
@@ -43,6 +43,11 @@ const router = createRouter({
           name: 'Admin',
           meta: { requiresAdmin: true },
           children: [
+            {
+              path: 'dashboard',
+              name: 'AdminDashboard',
+              component: () => import('../views/admin/Dashboard.vue')
+            },
             {
               path: 'fields',
               name: 'AdminFields',
@@ -89,6 +94,16 @@ const router = createRouter({
               path: 'tasks',
               name: 'AdminTasks',
               component: () => import('../views/admin/TaskList.vue')
+            },
+            {
+              path: 'task-list',
+              name: 'AdminTaskList',
+              component: () => import('../views/admin/TaskAssignedList.vue')
+            },
+            {
+              path: 'task-list/:taskKey',
+              name: 'AdminTaskGroupDetail',
+              component: () => import('../views/admin/TaskAssignedGroupDetail.vue')
             }
           ]
         }
@@ -100,10 +115,19 @@ const router = createRouter({
 router.beforeEach((to, from, next) => {
   const token = localStorage.getItem('token')
   const userStr = localStorage.getItem('user')
-  const user = userStr ? JSON.parse(userStr) : null
+  let user: any = null
+  if (userStr) {
+    try {
+      user = JSON.parse(userStr)
+    } catch (e) {
+      user = null
+    }
+  }
 
   // 允許訪問首頁和登錄頁
-  if (to.name === 'Landing' || to.name === 'Login') {
+  if (to.name === 'Login' && token) {
+    next({ name: user?.role === 1 ? 'AdminDashboard' : 'Tasks' })
+  } else if (to.name === 'Landing' || to.name === 'Login') {
     next()
   } else if (!token) {
     next({ name: 'Login' })

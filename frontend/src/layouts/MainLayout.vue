@@ -7,12 +7,16 @@
       </div>
 
       <el-menu
-        v-if="isAdmin && !isViewAsUser"
+        v-if="showAdminMenu"
         :default-active="activeMenu"
         class="el-menu-vertical"
         router
         active-text-color="#5856d6"
       >
+        <el-menu-item index="/app/admin/dashboard">
+          <el-icon><DataAnalysis /></el-icon>
+          <span>數據看板</span>
+        </el-menu-item>
         <el-menu-item index="/app/admin/fields">
           <el-icon><Setting /></el-icon>
           <span>系統設置</span>
@@ -28,6 +32,10 @@
         <el-menu-item index="/app/admin/tasks">
           <el-icon><Calendar /></el-icon>
           <span>任務分配</span>
+        </el-menu-item>
+        <el-menu-item index="/app/admin/task-list">
+          <el-icon><List /></el-icon>
+          <span>任務列表</span>
         </el-menu-item>
       </el-menu>
 
@@ -47,14 +55,14 @@
       <div class="aside-footer" v-if="isAdmin">
         <el-button type="primary" link @click="toggleViewMode">
           <el-icon><Switch /></el-icon>
-          <span style="margin-left: 5px">{{ isViewAsUser ? '切換回管理端' : '切換到填寫端' }}</span>
+          <span style="margin-left: 5px">{{ showAdminMenu ? '切換到填寫端' : '切換回管理端' }}</span>
         </el-button>
       </div>
     </el-aside>
     <el-container>
       <el-header class="header">
         <div class="header-left">
-          <div v-if="!isAdmin || isViewAsUser" class="logo">
+          <div v-if="!showAdminMenu" class="logo">
             <el-icon class="logo-icon"><Files /></el-icon>
             <span>我的任務</span>
           </div>
@@ -83,9 +91,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Setting, Document, User, Calendar, List, ArrowDown, Files, Edit, Switch } from '@element-plus/icons-vue'
+import { Setting, Document, User, Calendar, List, ArrowDown, Files, Switch, DataAnalysis } from '@element-plus/icons-vue'
 import { useAuthStore } from '../store/auth'
 
 const route = useRoute()
@@ -94,12 +102,12 @@ const authStore = useAuthStore()
 
 const user = computed(() => authStore.user || JSON.parse(localStorage.getItem('user') || 'null') || {})
 const isAdmin = computed(() => user.value?.role === 1)
-const isViewAsUser = ref(false)
 const activeMenu = computed(() => route.path)
+const isAdminRoute = computed(() => route.path.startsWith('/app/admin'))
+const showAdminMenu = computed(() => isAdmin.value && isAdminRoute.value)
 
 const toggleViewMode = () => {
-  isViewAsUser.value = !isViewAsUser.value
-  if (isViewAsUser.value) {
+  if (showAdminMenu.value) {
     router.push('/app/tasks')
   } else {
     router.push('/app/admin/tasks')
@@ -108,12 +116,15 @@ const toggleViewMode = () => {
 
 const getPageTitle = computed(() => {
   const map: any = {
+    '/app/admin/dashboard': '數據看板',
     '/app/admin/fields': '系統設置 / 字段管理',
     '/app/admin/templates': '模板管理',
     '/app/admin/users': '用戶管理',
     '/app/admin/tasks': '任務分配',
+    '/app/admin/task-list': '任務列表',
     '/app/tasks': '我的任務'
   }
+  if (route.path.startsWith('/app/admin/task-list/')) return '任務列表'
   return map[route.path] || ''
 })
 

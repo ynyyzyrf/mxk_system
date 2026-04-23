@@ -10,6 +10,9 @@ Thumbs.db
 .trae/
 
 # Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
 backend/__pycache__/
 backend/*.py[cod]
 backend/*$py.class
@@ -44,3 +47,8 @@ frontend/.DS_Store
 # Documentation
 *.md
 !README.md
+
+# Python virtualenvs
+.venv/
+venv/
+env/

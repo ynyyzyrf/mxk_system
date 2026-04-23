@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.api.api_v1 import api_router
 from app.core.database import engine, Base
@@ -33,6 +34,19 @@ def startup_event():
             if "omeuser_id" not in cols:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE sys_user ADD COLUMN omeuser_id VARCHAR(64) NULL"))
+
+        with engine.begin() as conn:
+            for stmt in [
+                "CREATE INDEX idx_sys_task_target_user_create_time ON sys_task(target_user_id, create_time)",
+                "CREATE INDEX idx_sys_task_assign_user_create_time ON sys_task(assign_user_id, create_time)",
+                "CREATE INDEX idx_sys_task_template_create_time ON sys_task(template_id, create_time)",
+                "CREATE INDEX idx_sys_user_create_time ON sys_user(create_time)",
+                "CREATE INDEX idx_sys_form_data_task_user ON sys_form_data(task_id, user_id)",
+            ]:
+                try:
+                    conn.execute(text(stmt))
+                except Exception:
+                    pass
         logger.info("Database tables verified/created successfully.")
     except Exception as e:
         logger.error(f"Error creating database tables: {e}")
@@ -62,13 +76,22 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 # 配置 CORS
+def _parse_cors_origins(value: str) -> list[str]:
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+cors_origins_env = (os.getenv("CORS_ORIGINS") or "").strip()
+cors_origins = _parse_cors_origins(cors_origins_env) if cors_origins_env else ["*"]
+cors_allow_credentials = cors_origins != ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials=cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.include_router(api_router, prefix="/api")
 

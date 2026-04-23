@@ -325,8 +325,13 @@ const handleSave = async (status: number) => {
     }, {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     })
-    ElMessage.success(status === 1 ? '提交成功' : '暫存成功')
-    if (status === 1) router.push('/app/tasks')
+    if (status !== 1) {
+      ElMessage.success('暫存成功')
+    }
+    if (status === 1) {
+      localStorage.setItem('mock_fill_data', JSON.stringify(formData.value))
+      router.push({ path: `/app/task/${route.params.id}/preview`, query: { autosave: '1', returnTo: '/app/tasks' } })
+    }
   } catch (error) {
     ElMessage.error('操作失敗')
   }

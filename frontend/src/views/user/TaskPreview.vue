@@ -6,7 +6,7 @@
         <el-button @click="$router.back()" circle>
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
-        <h2 class="template-title">九部模型 預覽</h2>
+        <h2 class="template-title">{{ task?.task_name || '任務預覽' }}</h2>
       </div>
       <div class="header-right">
         <!-- 暫時隱藏導出按鈕 -->
@@ -33,6 +33,13 @@
             :src="viewerUrl"
             frameborder="0"
             style="width: 100%; height: 100%"
+          ></iframe>
+          <iframe
+            v-if="autosaveEnabled && processedCanvasXml"
+            ref="exportIframe"
+            :src="drawIoExportUrl"
+            frameborder="0"
+            style="position: fixed; width: 0; height: 0; opacity: 0; pointer-events: none;"
           ></iframe>
           <el-empty v-else description="尚未繪製畫布內容" />
         </div>
@@ -118,15 +125,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, onMounted, computed, nextTick, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { VueFlow, MarkerType, Handle, Position, useVueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import html2canvas from 'html2canvas'
 import jsPDF from 'jspdf'
-import { ElMessage } from 'element-plus'
+import { ElLoading, ElMessage } from 'element-plus'
 import axios from 'axios'
 
 import '@vue-flow/core/dist/style.css'
@@ -134,6 +141,7 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 
 const route = useRoute()
+const router = useRouter()
 const { toObject } = useVueFlow()
 const exporting = ref(false)
 const exportingPdf = ref(false)
@@ -141,6 +149,10 @@ const exportingPdf = ref(false)
 const task = ref<any>(null)
 const isCanvasModel = computed(() => task.value?.template?.model_type === 2)
 const canvasXml = computed(() => task.value?.template?.raw_xml)
+const autosaveEnabled = computed(() => String(route.query.autosave || '') === '1')
+const returnTo = computed(() => (typeof route.query.returnTo === 'string' && route.query.returnTo) ? route.query.returnTo : '/app/tasks')
+const drawIoExportUrl = 'https://embed.diagrams.net/?embed=1&ui=min&spin=1&proto=json&configure=1'
+const exportIframe = ref<HTMLIFrameElement | null>(null)
 
 const fillData = ref<Record<string, string>>({})
 const allNodeFields = ref<any[]>([])
@@ -183,7 +195,9 @@ const processedCanvasXml = computed(() => {
 
   return xml.replace(/%([^%]+)%/g, (match, fieldName) => {
     if (dataMap.hasOwnProperty(fieldName)) {
-      return escapeXml(dataMap[fieldName])
+      const raw = dataMap[fieldName] ?? ''
+      const withNl = String(raw).replace(/\r\n|\n/g, '&#10;')
+      return escapeXml(withNl)
     }
     return match
   })
@@ -219,6 +233,109 @@ const getNodeFields = (nodeId: string) => {
   return allNodeFields.value.filter((f: any) => f.attach_node_id === nodeId)
 }
 
+const savePreviewImageToDb = async (dataUrl: string) => {
+  await axios.post('/api/user/form/preview_image', {
+    task_id: parseInt(route.params.id as string),
+    preview_image: dataUrl
+  }, {
+    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+  })
+}
+
+let drawIoResolve: ((dataUrl: string) => void) | null = null
+let drawIoReject: ((err: any) => void) | null = null
+
+const postToDrawIo = (data: any) => {
+  if (exportIframe.value?.contentWindow) {
+    exportIframe.value.contentWindow.postMessage(JSON.stringify(data), '*')
+  }
+}
+
+const handleDrawIoMessage = (event: MessageEvent) => {
+  if (event.origin !== 'https://embed.diagrams.net' && event.origin !== 'https://www.draw.io') return
+  try {
+    const msg = JSON.parse(event.data)
+    if (msg.event === 'configure') {
+      postToDrawIo({
+        action: 'configure',
+        config: { compressXml: true }
+      })
+      return
+    }
+    if (msg.event === 'init') {
+      if (!processedCanvasXml.value) return
+      postToDrawIo({
+        action: 'load',
+        xml: processedCanvasXml.value,
+        autosave: 1
+      })
+      postToDrawIo({
+        action: 'export',
+        format: 'png',
+        xml: processedCanvasXml.value,
+        spin: '1'
+      })
+      return
+    }
+    if (msg.event === 'export') {
+      const raw = msg.data
+      const dataUrl = typeof raw === 'string'
+        ? (raw.startsWith('data:') ? raw : `data:image/png;base64,${raw}`)
+        : ''
+      if (dataUrl && drawIoResolve) {
+        drawIoResolve(dataUrl)
+      } else if (drawIoReject) {
+        drawIoReject(new Error('draw.io export failed'))
+      }
+      drawIoResolve = null
+      drawIoReject = null
+    }
+  } catch (e) {}
+}
+
+const exportDrawIoPng = async () => {
+  return await new Promise<string>((resolve, reject) => {
+    drawIoResolve = resolve
+    drawIoReject = reject
+    if (processedCanvasXml.value) {
+      postToDrawIo({
+        action: 'export',
+        format: 'png',
+        xml: processedCanvasXml.value,
+        spin: '1'
+      })
+    }
+  })
+}
+
+const generateAndSavePreview = async () => {
+  const loading = ElLoading.service({ lock: true, text: '請稍後' })
+  try {
+    await nextTick()
+    if (isCanvasModel.value) {
+      const dataUrl = await exportDrawIoPng()
+      await savePreviewImageToDb(dataUrl)
+    } else {
+      const element = document.getElementById('export-container') as HTMLElement
+      if (!element) return
+      const canvas = await html2canvas(element, {
+        backgroundColor: '#ffffff',
+        scale: 2,
+        useCORS: true,
+        onclone: (doc) => {}
+      })
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+      await savePreviewImageToDb(dataUrl)
+    }
+    ElMessage.success('提交成功')
+  } catch (e) {
+    ElMessage.error('預覽圖片生成失敗')
+  } finally {
+    loading.close()
+    router.replace(returnTo.value)
+  }
+}
+
 const handleExport = async () => {
   const element = document.getElementById('export-container') as HTMLElement
   if (!element) return
@@ -250,14 +367,24 @@ const handleExportPdf = async () => {
   // 實現在 TaskPreview.vue 中已有的邏輯
 }
 
-onMounted(() => {
-  fetchTask()
+onMounted(async () => {
+  window.addEventListener('message', handleDrawIoMessage)
+  await fetchTask()
   const savedData = localStorage.getItem('mock_fill_data')
   if (savedData) {
     try {
       fillData.value = JSON.parse(savedData)
     } catch (e) {}
   }
+  if (autosaveEnabled.value) {
+    setTimeout(() => {
+      generateAndSavePreview()
+    }, 600)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('message', handleDrawIoMessage)
 })
 
 // 基礎節點定義

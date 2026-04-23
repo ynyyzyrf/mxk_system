@@ -45,31 +45,28 @@ const makingFormRef = ref(null)
 
 const fetchTemplate = async () => {
   try {
-    const res = await axios.get(`/api/admin/template/list`, {
+    const res = await axios.get(`/api/admin/template/${templateId}`, {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     })
-    const template = res.data.find((t: any) => t.template_id === Number(templateId))
-    
-    if (template) {
-      templateName.value = template.template_name
-      
-      if (template.model_config_json) {
-        // 給組件一點渲染時間後加載數據
-        setTimeout(() => {
-          if (makingFormRef.value) {
-            try {
-              const config = JSON.parse(template.model_config_json)
-              if (makingFormRef.value.setJSON) {
-                makingFormRef.value.setJSON(config)
-              } else if (makingFormRef.value.setJson) {
-                makingFormRef.value.setJson(config)
-              }
-            } catch (e) {
-              console.error('解析表單配置失敗:', e)
-            }
+    const template = res.data
+    if (!template) return
+
+    templateName.value = template.template_name
+
+    if (template.model_config_json) {
+      setTimeout(() => {
+        if (!makingFormRef.value) return
+        try {
+          const config = JSON.parse(template.model_config_json)
+          if ((makingFormRef.value as any).setJSON) {
+            ;(makingFormRef.value as any).setJSON(config)
+          } else if ((makingFormRef.value as any).setJson) {
+            ;(makingFormRef.value as any).setJson(config)
           }
-        }, 300)
-      }
+        } catch (e) {
+          console.error('解析表單配置失敗:', e)
+        }
+      }, 300)
     }
   } catch (error) {
     console.error('獲取模板失敗:', error)

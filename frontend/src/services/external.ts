@@ -3,7 +3,8 @@ import axios from 'axios'
 export async function getExternalEmployeeInfo(): Promise<any> {
   const base = String(import.meta.env.VITE_EXTERNAL_API_BASE || '').replace(/\/$/, '')
   const endpoint = String(import.meta.env.VITE_EXTERNAL_EMPLOYEE_INFO_ENDPOINT || '/api/user/employee-info')
-  const url = endpoint.startsWith('http') ? endpoint : `${base}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`
+  const isInternalApi = endpoint.startsWith('/api/')
+  const url = endpoint.startsWith('http') ? endpoint : (isInternalApi ? endpoint : `${base}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`)
 
   // 使用登錄階段落到 localStorage 的 external_token 作為員工信息接口的 Bearer Token
   const token = localStorage.getItem('external_token') || ''

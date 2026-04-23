@@ -15,7 +15,7 @@ services:
       - mxk_network
 
   backend:
-    image: magggg1/mxk-backend:V3.0
+    image: magggg1/mxk-backend:V5.8
     build: ./backend
     container_name: mxk_backend
     restart: always
@@ -31,7 +31,7 @@ services:
       - mxk_network
 
   frontend:
-    image: magggg1/mxk-frontend:V3.0
+    image: magggg1/mxk-frontend:V5.8
     build: ./frontend
     container_name: mxk_frontend
     restart: always

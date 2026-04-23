@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sys_template (
     template_name VARCHAR(100) NOT NULL COMMENT '模板名稱',
     template_desc VARCHAR(200) COMMENT '模板描述',
     template_icon VARCHAR(200) COMMENT '模板圖標URL',
+    tag VARCHAR(20) COMMENT '標籤：道、法、術、器、勢',
     model_type TINYINT NOT NULL DEFAULT 0 COMMENT '模型類型（0-寫死模型，1-通用模型）',
     model_config TEXT COMMENT '模型配置（JSON格式）',
     status TINYINT NOT NULL DEFAULT 0 COMMENT '狀態（0-草稿，1-已發布）',

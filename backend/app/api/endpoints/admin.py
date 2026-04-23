@@ -1,19 +1,30 @@
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
-from sqlalchemy.orm import Session, joinedload
+import base64
+import json
+import pandas as pd
+import io
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session, joinedload, selectinload, load_only
 from typing import List, Optional
+from datetime import datetime
 from app.core.database import get_db
-from app.models.models import User, Field, Template, TemplateField, Task, FieldGroup, FieldGroupItem, TemplateSection
+from app.models.models import User, Field, Template, TemplateField, Task, FieldGroup, FieldGroupItem, TemplateSection, FormData
 from app.schemas.schemas import (
     UserOut, UserUpdate, 
     FieldOut, FieldCreate, FieldUpdate,
-    TemplateOut, TemplateCreate, TemplateUpdate,
+    TemplateOut, TemplateCreate, TemplateUpdate, TemplateListOut, TemplateOptionOut,
     TaskOut, TaskCreate,
     FieldGroupOut, FieldGroupCreate, FieldGroupUpdate,
     TemplateSectionBase, TemplateSectionOut,
     TaskPage, UserPage,
     AccountUserPage, AccountUserOut,
-    TaskAssignBulkRequest, TaskAssignBulkResult
+    TaskAssignBulkRequest, TaskAssignBulkResult,
+    DashboardMemberPage, DashboardStats,
+    DashboardLevelUserPage,
+    DashboardTaskGroupPage,
+    TaskGroupPage,
+    TaskListPage
 )
 from app.api.deps import get_current_admin
 from app.utils.drawio import extract_raw_xml
@@ -25,19 +36,438 @@ from app.core.integrations import (
     search_account_users,
 )
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy import func, case, and_, or_
 
 router = APIRouter(dependencies=[Depends(get_current_admin)])
+
+
+@router.get("/dashboard/member-completion", response_model=DashboardMemberPage)
+def get_member_completion_dashboard(
+    skip: int = 0,
+    limit: int = 100,
+    level: Optional[str] = None,
+    keyword: Optional[str] = None,
+    member_keyword: Optional[str] = Query(None, alias="memberKeyword"),
+    member_keyword2: Optional[str] = Query(None, alias="member_keyword"),
+    member_name: Optional[str] = Query(None, alias="member_name"),
+    db: Session = Depends(get_db)
+):
+    effective_keyword = keyword or member_keyword or member_keyword2 or member_name
+    user_query = db.query(User)
+    if level:
+        user_query = user_query.filter(User.level == level)
+    if effective_keyword and str(effective_keyword).strip():
+        kw = f"%{str(effective_keyword).strip()}%"
+        user_query = user_query.filter(or_(User.nickname.ilike(kw), User.username.ilike(kw)))
+    total = user_query.count()
+
+    filters = []
+    if level:
+        filters.append(User.level == level)
+    if effective_keyword and str(effective_keyword).strip():
+        kw = f"%{str(effective_keyword).strip()}%"
+        filters.append(or_(User.nickname.ilike(kw), User.username.ilike(kw)))
+
+    rows = (
+        db.query(
+            User.user_id,
+            User.nickname,
+            User.username,
+            User.level,
+            func.count(Task.task_id).label("total_count"),
+            func.sum(case((Task.status == 1, 1), else_=0)).label("completed_count"),
+        )
+        .outerjoin(Task, Task.target_user_id == User.user_id)
+        .filter(*filters)
+        .group_by(User.user_id)
+        .order_by(User.user_id.asc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    items = []
+    for r in rows:
+        total_count = int(r.total_count or 0)
+        completed_count = int(r.completed_count or 0)
+        completion_rate = (completed_count / total_count) if total_count > 0 else 0
+        items.append({
+            "user_id": int(r.user_id),
+            "member_name": r.nickname or r.username,
+            "level_tag": r.level,
+            "completed_count": completed_count,
+            "total_count": total_count,
+            "completion_rate": round(completion_rate, 4),
+        })
+
+    return {"items": items, "total": total}
+
+
+@router.get("/dashboard/member-tasks", response_model=TaskPage)
+def get_dashboard_member_tasks(
+    user_id: int,
+    skip: int = 0,
+    limit: int = 20,
+    db: Session = Depends(get_db)
+):
+    query = (
+        db.query(Task)
+        .options(
+            joinedload(Task.template),
+            joinedload(Task.assign_user),
+            joinedload(Task.target_user),
+            joinedload(Task.form_data),
+        )
+        .filter(Task.target_user_id == user_id)
+    )
+    total = query.count()
+    items = query.order_by(Task.create_time.desc()).offset(skip).limit(limit).all()
+    return {"items": items, "total": total}
+
+
+@router.get("/dashboard/task-groups", response_model=DashboardTaskGroupPage)
+def get_dashboard_task_groups(
+    template_id: int,
+    skip: int = 0,
+    limit: int = 200,
+    db: Session = Depends(get_db)
+):
+    allowed_levels = ["4P", "4M", "5M", "6M"]
+
+    def encode_task_key(payload: dict) -> str:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+
+    base_query = (
+        db.query(
+            Task.task_name.label("task_name"),
+            Task.deadline.label("deadline"),
+            Task.assign_user_id.label("assign_user_id"),
+            func.min(Task.create_time).label("publish_time"),
+            func.count(Task.task_id).label("total_count"),
+            func.sum(case((Task.status == 1, 1), else_=0)).label("completed_count"),
+        )
+        .join(User, Task.target_user_id == User.user_id)
+        .filter(Task.template_id == template_id)
+        .filter(User.level.in_(allowed_levels))
+        .group_by(Task.task_name, Task.deadline, Task.assign_user_id)
+    )
+
+    total = base_query.count()
+    rows = (
+        base_query.order_by(func.min(Task.create_time).desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    items = []
+    for r in rows:
+        deadline = r.deadline
+        if isinstance(deadline, str):
+            try:
+                deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+            except Exception:
+                deadline = datetime.fromisoformat(deadline.replace("Z", ""))
+
+        publish_time = r.publish_time
+        if isinstance(publish_time, str):
+            try:
+                publish_time = datetime.fromisoformat(publish_time.replace("Z", "+00:00"))
+            except Exception:
+                publish_time = datetime.fromisoformat(publish_time.replace("Z", ""))
+
+        task_key = encode_task_key(
+            {
+                "template_id": int(template_id),
+                "task_name": str(r.task_name),
+                "deadline": deadline.isoformat() if isinstance(deadline, datetime) else str(r.deadline),
+                "assign_user_id": int(r.assign_user_id),
+            }
+        )
+        items.append(
+            {
+                "task_key": task_key,
+                "task_name": r.task_name,
+                "deadline": deadline,
+                "assign_user_id": int(r.assign_user_id),
+                "publish_time": publish_time,
+                "total_count": int(r.total_count or 0),
+                "completed_count": int(r.completed_count or 0),
+            }
+        )
+
+    return {"items": items, "total": int(total or 0)}
+
+
+@router.get("/dashboard/stats", response_model=DashboardStats)
+def get_dashboard_stats(
+    template_id: Optional[int] = None,
+    level: Optional[str] = None,
+    task_keys: Optional[str] = None,
+    status: Optional[int] = None,
+    db: Session = Depends(get_db)
+):
+    allowed_levels = ["4P", "4M", "5M", "6M"]
+    selected_levels = [v for v in (level.split(",") if level else allowed_levels) if v in allowed_levels]
+    if not selected_levels:
+        selected_levels = allowed_levels
+
+    def decode_task_key(key: str) -> dict:
+        pad = "=" * (-len(key) % 4)
+        raw = base64.urlsafe_b64decode((key + pad).encode("utf-8"))
+        return json.loads(raw.decode("utf-8"))
+
+    task_filters = [User.level.in_(selected_levels)]
+
+    if template_id:
+        task_filters.append(Task.template_id == template_id)
+
+    key_conds = None
+    if task_keys:
+        keys = [k for k in task_keys.split(",") if k]
+        conds = []
+        for k in keys:
+            try:
+                payload = decode_task_key(k)
+            except Exception:
+                continue
+            try:
+                d = datetime.fromisoformat(str(payload.get("deadline", "")).replace("Z", "+00:00"))
+                d = d.replace(tzinfo=None)
+            except Exception:
+                continue
+            tid = payload.get("template_id")
+            if template_id and tid and int(tid) != int(template_id):
+                continue
+            conds.append(
+                and_(
+                    Task.template_id == int(tid) if tid else Task.template_id == template_id,
+                    Task.assign_user_id == int(payload.get("assign_user_id")),
+                    Task.task_name == str(payload.get("task_name")),
+                    Task.deadline == d,
+                )
+            )
+        if conds:
+            key_conds = or_(*conds)
+        else:
+            return {
+                "total_members": 0,
+                "overall_completion_rate": 0.0,
+                "best_performance_label": "",
+                "best_performance_rate": 0.0,
+                "needs_improvement_label": "",
+                "needs_improvement_rate": 0.0,
+                "level_distribution": {},
+            }
+
+    if key_conds is not None:
+        task_filters.append(key_conds)
+
+    if status is not None:
+        task_filters.append(Task.status == status)
+
+    base_from = (
+        db.query(Task)
+        .join(User, Task.target_user_id == User.user_id)
+        .join(Template, Task.template_id == Template.template_id)
+        .filter(*task_filters)
+    )
+
+    total_tasks = int(base_from.with_entities(func.count(Task.task_id)).scalar() or 0)
+    completed_tasks = int(
+        base_from.with_entities(func.sum(case((Task.status == 1, 1), else_=0))).scalar() or 0
+    )
+    overall_completion_rate = (completed_tasks / total_tasks) if total_tasks > 0 else 0.0
+
+    user_rows = (
+        db.query(
+            User.level.label("level"),
+            func.count(func.distinct(User.user_id)).label("user_count"),
+        )
+        .select_from(Task)
+        .join(User, Task.target_user_id == User.user_id)
+        .join(Template, Task.template_id == Template.template_id)
+        .filter(*task_filters)
+        .group_by(User.level)
+        .all()
+    )
+    level_distribution = {str(r.level): int(r.user_count or 0) for r in user_rows if r.level}
+    total_members = sum(int(r.user_count or 0) for r in user_rows)
+
+    perf_rows = (
+        db.query(
+            User.level.label("level"),
+            func.count(Task.task_id).label("task_count"),
+            func.sum(case((Task.status == 1, 1), else_=0)).label("done_count"),
+        )
+        .select_from(Task)
+        .join(User, Task.target_user_id == User.user_id)
+        .join(Template, Task.template_id == Template.template_id)
+        .filter(*task_filters)
+        .group_by(User.level)
+        .all()
+    )
+    completion_by_level = {}
+    for r in perf_rows:
+        lvl = str(r.level)
+        total_c = int(r.task_count or 0)
+        done_c = int(r.done_count or 0)
+        if total_c > 0:
+            completion_by_level[lvl] = done_c / total_c
+
+    best_performance_label = ""
+    best_performance_rate = 0.0
+    needs_improvement_label = ""
+    needs_improvement_rate = 0.0
+    if completion_by_level:
+        best_level = max(completion_by_level, key=completion_by_level.get)
+        worst_level = min(completion_by_level, key=completion_by_level.get)
+        best_performance_label = f"{best_level} 模板完成率"
+        best_performance_rate = round(completion_by_level[best_level], 4)
+        needs_improvement_label = f"{worst_level} 模板完成率"
+        needs_improvement_rate = round(completion_by_level[worst_level], 4)
+
+    return {
+        "total_members": int(total_members),
+        "overall_completion_rate": round(overall_completion_rate, 4),
+        "best_performance_label": best_performance_label,
+        "best_performance_rate": best_performance_rate,
+        "needs_improvement_label": needs_improvement_label,
+        "needs_improvement_rate": needs_improvement_rate,
+        "level_distribution": level_distribution,
+    }
+
+
+@router.get("/dashboard/level-users", response_model=DashboardLevelUserPage)
+def get_dashboard_level_users(
+    level: str,
+    skip: int = 0,
+    limit: int = 100,
+    template_id: Optional[int] = None,
+    task_keys: Optional[str] = None,
+    status: Optional[int] = None,
+    db: Session = Depends(get_db)
+):
+    allowed_levels = ["4P", "4M", "5M", "6M"]
+    if level not in allowed_levels:
+        raise HTTPException(status_code=400, detail="Invalid level")
+
+    def decode_task_key(key: str) -> dict:
+        pad = "=" * (-len(key) % 4)
+        raw = base64.urlsafe_b64decode((key + pad).encode("utf-8"))
+        return json.loads(raw.decode("utf-8"))
+
+    base_filters = [User.level == level]
+    if template_id:
+        base_filters.append(Task.template_id == template_id)
+    if status is not None:
+        base_filters.append(Task.status == status)
+
+    key_conds = None
+    if task_keys:
+        keys = [k for k in task_keys.split(",") if k]
+        conds = []
+        for k in keys:
+            try:
+                payload = decode_task_key(k)
+            except Exception:
+                continue
+            try:
+                d = datetime.fromisoformat(str(payload.get("deadline", "")).replace("Z", "+00:00"))
+                d = d.replace(tzinfo=None)
+            except Exception:
+                continue
+            tid = payload.get("template_id")
+            if template_id and tid and int(tid) != int(template_id):
+                continue
+            conds.append(
+                and_(
+                    Task.template_id == int(tid) if tid else Task.template_id == template_id,
+                    Task.assign_user_id == int(payload.get("assign_user_id")),
+                    Task.task_name == str(payload.get("task_name")),
+                    Task.deadline == d,
+                )
+            )
+        if conds:
+            key_conds = or_(*conds)
+        else:
+            return {"items": [], "total": 0}
+
+    total_query = (
+        db.query(func.count(func.distinct(User.user_id)))
+        .select_from(Task)
+        .join(User, Task.target_user_id == User.user_id)
+        .join(Template, Task.template_id == Template.template_id)
+        .filter(*base_filters)
+    )
+    if key_conds is not None:
+        total_query = total_query.filter(key_conds)
+    total = int(total_query.scalar() or 0)
+
+    rows_query = (
+        db.query(
+            User.user_id,
+            User.nickname,
+            User.username,
+            User.level,
+            func.count(Task.task_id).label("total_count"),
+            func.sum(case((Task.status == 1, 1), else_=0)).label("completed_count"),
+        )
+        .select_from(Task)
+        .join(User, Task.target_user_id == User.user_id)
+        .join(Template, Task.template_id == Template.template_id)
+        .filter(*base_filters)
+    )
+    if key_conds is not None:
+        rows_query = rows_query.filter(key_conds)
+
+    rows = (
+        rows_query.group_by(User.user_id)
+        .order_by(User.user_id.asc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    items = []
+    for r in rows:
+        total_count = int(r.total_count or 0)
+        completed_count = int(r.completed_count or 0)
+        completion_rate = (completed_count / total_count) if total_count > 0 else 0
+        items.append(
+            {
+                "user_id": int(r.user_id),
+                "member_name": r.nickname or r.username,
+                "level_tag": str(r.level),
+                "completed_count": completed_count,
+                "total_count": total_count,
+                "completion_rate": round(completion_rate, 4),
+            }
+        )
+
+    return {"items": items, "total": total}
+
 
 # --- 用戶管理 ---
 @router.get("/user/list", response_model=UserPage)
 def get_users(
     skip: int = 0,
     limit: int = 10,
+    keyword: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     query = db.query(User)
+    if keyword and keyword.strip():
+        kw = f"%{keyword.strip().lower()}%"
+        query = query.filter(
+            or_(
+                func.lower(User.username).like(kw),
+                func.lower(User.nickname).like(kw),
+            )
+        )
     total = query.count()
-    items = query.order_by(User.create_time.desc()).offset(skip).limit(limit).all()
+    items = query.order_by(User.create_time.desc(), User.user_id.desc()).offset(skip).limit(limit).all()
     return {"items": items, "total": total}
 
 @router.put("/user/edit/{user_id}", response_model=UserOut)
@@ -63,22 +493,31 @@ def get_fields(template_id: Optional[int] = None, db: Session = Depends(get_db))
                      .filter(TemplateField.template_id == template_id)
     
     fields = query.all()
-    
-    # 查詢每個字段關聯的模板
-    # 優化：可以先查詢出所有關聯關係，然後再內存中組裝，避免 N+1 查詢
-    # 這里數據量不大，可以直接循環查詢或者使用 join
-    
-    for field in fields:
-        # 查詢 sys_template_field 表，找到該 field_id 對應的所有 template_id
-        # 然後 join sys_template 表獲取 template_name
-        templates = db.query(Template.template_name)\
-            .join(TemplateField, Template.template_id == TemplateField.template_id)\
-            .filter(TemplateField.field_id == field.field_id)\
-            .all()
-        
-        # templates 是一個列表的元組 [('模板A',), ('模板B',)]
-        field.related_templates = [t[0] for t in templates]
-        
+
+    if not fields:
+        return fields
+
+    field_ids = [int(f.field_id) for f in fields]
+    rows = (
+        db.query(TemplateField.field_id, Template.template_name)
+        .join(Template, Template.template_id == TemplateField.template_id)
+        .filter(TemplateField.field_id.in_(field_ids))
+        .all()
+    )
+    name_map = {}
+    for field_id, template_name in rows:
+        fid = int(field_id)
+        if fid not in name_map:
+            name_map[fid] = []
+        name_map[fid].append(str(template_name))
+
+    for f in fields:
+        fid = int(f.field_id)
+        names = name_map.get(fid) or []
+        if names:
+            f.related_templates = sorted(set(names))
+        else:
+            f.related_templates = []
     return fields
 
 @router.post("/field/add", response_model=FieldOut)
@@ -344,20 +783,27 @@ def process_template_raw_xml(template: Template):
     return template
 
 # --- 模板管理 ---
-@router.get("/template/list", response_model=List[TemplateOut])
+@router.get("/template/list", response_model=List[TemplateListOut])
 def get_templates(db: Session = Depends(get_db)):
-    templates = db.query(Template).all()
-    # for t in templates:
-    #     process_template_raw_xml(t)
+    templates = (
+        db.query(Template)
+        .options(
+            selectinload(Template.fields).selectinload(TemplateField.field),
+            selectinload(Template.sections),
+        )
+        .all()
+    )
     return templates
 
-@router.get("/template/options", response_model=List[TemplateOut])
+@router.get("/template/options", response_model=List[TemplateOptionOut])
 def get_template_options(db: Session = Depends(get_db)):
     """獲取所有模板的簡要信息（用於前端下拉框篩選）"""
-    # 這裡復用 TemplateOut 模型，雖然會返回一些多餘字段，但對前端來說最方便
-    # 實際查詢時只查必要的表，但為了 schemas 兼容，我們還是查所有
-    # 如果性能敏感，可以定義一個新的 TemplateSimpleOut schema
-    templates = db.query(Template).filter(Template.status != -1).all() # 假設 -1 是刪除狀態，或者查所有
+    templates = (
+        db.query(Template)
+        .options(load_only(Template.template_id, Template.template_name, Template.model_type, Template.status, Template.tag))
+        .filter(Template.status != -1)
+        .all()
+    )
     return templates
 
 @router.get("/template/{template_id}", response_model=TemplateOut)
@@ -387,6 +833,7 @@ def create_template(template_in: TemplateCreate, db: Session = Depends(get_db), 
             template_name=template_in.template_name,
             template_desc=template_in.template_desc,
             template_icon=template_in.template_icon,
+            tag=template_in.tag,
             model_type=template_in.model_type,
             model_config_json=template_in.model_config_json,
             status=template_in.status,
@@ -649,6 +1096,25 @@ async def assign_task_bulk(
 
         for name in sorted(selected_names):
             try:
+                local_user = (
+                    db.query(User)
+                    .filter(
+                        or_(
+                            func.lower(User.nickname) == name.lower(),
+                            func.lower(User.username) == name.lower(),
+                        )
+                    )
+                    .first()
+                )
+                if local_user:
+                    local_user.status = 1
+                    if name in name_level_map and not (getattr(local_user, "level", None) or "").strip():
+                        local_user.level = name_level_map[name]
+                    db.commit()
+                    db.refresh(local_user)
+                    target_users.append(local_user)
+                    continue
+
                 res = await search_account_users(keyword=name, skip=0, limit=20, access_token=external_token)
                 items = res.get("items") or []
                 if not items:
@@ -796,7 +1262,223 @@ def get_all_tasks(
     limit: int = 10,
     db: Session = Depends(get_db)
 ):
-    query = db.query(Task)
+    query = db.query(Task).options(
+        joinedload(Task.template),
+        joinedload(Task.assign_user),
+        joinedload(Task.target_user),
+        joinedload(Task.form_data)
+    )
     total = query.count()
     items = query.order_by(Task.create_time.desc()).offset(skip).limit(limit).all()
     return {"items": items, "total": total}
+
+
+@router.get("/task/group_list", response_model=TaskGroupPage)
+def get_task_groups(
+    template_id: Optional[int] = None,
+    task_name_keyword: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 10,
+    db: Session = Depends(get_db)
+):
+    def encode_task_key(payload: dict) -> str:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+
+    base_query = (
+        db.query(
+            func.min(Task.task_id).label("task_id"),
+            Task.task_name.label("task_name"),
+            func.min(Task.create_time).label("publish_time"),
+            Task.priority.label("priority"),
+            Task.deadline.label("deadline"),
+            Task.assign_user_id.label("assign_user_id"),
+            Task.template_id.label("template_id"),
+        )
+        .group_by(Task.task_name, Task.deadline, Task.assign_user_id, Task.template_id, Task.priority)
+    )
+    if template_id:
+        base_query = base_query.filter(Task.template_id == template_id)
+    if task_name_keyword and str(task_name_keyword).strip():
+        kw = f"%{str(task_name_keyword).strip()}%"
+        base_query = base_query.filter(Task.task_name.like(kw))
+    total = base_query.count()
+    rows = (
+        base_query.order_by(func.min(Task.create_time).desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    items = []
+    for r in rows:
+        deadline = r.deadline
+        if isinstance(deadline, str):
+            try:
+                deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+            except Exception:
+                deadline = datetime.fromisoformat(deadline.replace("Z", ""))
+
+        publish_time = r.publish_time
+        if isinstance(publish_time, str):
+            try:
+                publish_time = datetime.fromisoformat(publish_time.replace("Z", "+00:00"))
+            except Exception:
+                publish_time = datetime.fromisoformat(publish_time.replace("Z", ""))
+
+        task_key = encode_task_key(
+            {
+                "template_id": int(r.template_id),
+                "assign_user_id": int(r.assign_user_id),
+                "task_name": str(r.task_name),
+                "deadline": deadline.isoformat() if isinstance(deadline, datetime) else str(r.deadline),
+                "priority": int(r.priority),
+            }
+        )
+        items.append(
+            {
+                "task_key": task_key,
+                "task_id": int(r.task_id),
+                "task_name": str(r.task_name),
+                "publish_time": publish_time,
+                "priority": int(r.priority),
+            }
+        )
+
+    return {"items": items, "total": int(total or 0)}
+
+
+@router.get("/task/group_items", response_model=TaskListPage)
+def get_task_group_items(
+    task_key: str,
+    user_keyword: Optional[str] = None,
+    completion_time_start: Optional[datetime] = None,
+    completion_time_end: Optional[datetime] = None,
+    skip: int = 0,
+    limit: int = 50,
+    db: Session = Depends(get_db)
+):
+    def decode_task_key(key: str) -> dict:
+        pad = "=" * (-len(key) % 4)
+        raw = base64.urlsafe_b64decode((key + pad).encode("utf-8"))
+        return json.loads(raw.decode("utf-8"))
+
+    def parse_dt(value: str) -> datetime:
+        s = str(value)
+        try:
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+        except Exception:
+            return datetime.fromisoformat(s.replace("Z", "")).replace(tzinfo=None)
+
+    try:
+        payload = decode_task_key(task_key)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid task_key")
+
+    try:
+        template_id = int(payload.get("template_id"))
+        assign_user_id = int(payload.get("assign_user_id"))
+        task_name = str(payload.get("task_name"))
+        deadline = parse_dt(payload.get("deadline"))
+        priority = int(payload.get("priority"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid task_key payload")
+
+    query = (
+        db.query(Task)
+        .options(
+            selectinload(Task.template).load_only(
+                Template.template_id,
+                Template.template_name,
+                Template.model_type,
+                Template.status,
+                Template.tag,
+            ),
+            selectinload(Task.target_user).load_only(User.user_id, User.username, User.nickname),
+            selectinload(Task.form_data).load_only(FormData.data_id, FormData.form_data, FormData.status),
+        )
+        .filter(Task.template_id == template_id)
+        .filter(Task.assign_user_id == assign_user_id)
+        .filter(Task.task_name == task_name)
+        .filter(Task.deadline == deadline)
+        .filter(Task.priority == priority)
+    )
+    if user_keyword and str(user_keyword).strip():
+        kw = f"%{str(user_keyword).strip()}%"
+        query = query.join(User, Task.target_user_id == User.user_id).filter(
+            or_(User.nickname.like(kw), User.username.like(kw))
+        )
+    if completion_time_start or completion_time_end:
+        query = query.filter(Task.update_time.isnot(None))
+        if completion_time_start:
+            query = query.filter(Task.update_time >= completion_time_start)
+        if completion_time_end:
+            query = query.filter(Task.update_time <= completion_time_end)
+    total = query.count()
+    items = (
+        query.order_by(
+            case((Task.update_time.is_(None), 1), else_=0).asc(),
+            Task.update_time.desc(),
+            Task.create_time.desc(),
+        )
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    return {"items": items, "total": total}
+
+@router.get("/task/export")
+def export_tasks(
+    template_id: Optional[int] = None,
+    task_name_keyword: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    # 查詢所有任務，並關聯模板、分配者和接收者
+    query = db.query(Task).options(
+        joinedload(Task.template),
+        joinedload(Task.assign_user),
+        joinedload(Task.target_user)
+    )
+    if template_id:
+        query = query.filter(Task.template_id == template_id)
+    if task_name_keyword and str(task_name_keyword).strip():
+        kw = f"%{str(task_name_keyword).strip()}%"
+        query = query.filter(Task.task_name.like(kw))
+    tasks = query.all()
+    
+    # 準備數據
+    data = []
+    for task in tasks:
+        status_map = {0: '待完成', 1: '已完成', 2: '逾期', 3: '已取消'}
+        priority_map = {0: '低', 1: '中', 2: '高'}
+        
+        data.append({
+            "任務ID": task.task_id,
+            "任務名稱": task.task_name,
+            "模板名稱": task.template.template_name if task.template else "未知",
+            "分配人": task.assign_user.nickname or task.assign_user.username if task.assign_user else "未知",
+            "接收人": task.target_user.nickname or task.target_user.username if task.target_user else "未知",
+            "發佈時間": task.create_time.strftime("%Y-%m-%d %H:%M:%S") if task.create_time else "",
+            "截止日期": task.deadline.strftime("%Y-%m-%d %H:%M:%S") if task.deadline else "",
+            "優先級": priority_map.get(task.priority, "中"),
+            "狀態": status_map.get(task.status, "待完成"),
+            "任務描述": task.task_desc or "",
+            "參考圖片": task.task_image or ""
+        })
+    
+    # 轉換為 DataFrame
+    df = pd.DataFrame(data)
+    
+    # 將 DataFrame 寫入內存中的 Excel 文件
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df.to_excel(writer, index=False, sheet_name='任務列表')
+    
+    output.seek(0)
+    
+    # 返回流式響應
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=tasks_export.xlsx"}
+    )
